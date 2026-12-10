@@ -18,6 +18,7 @@ class _HomeScreenState extends State<HomeScreen> {
   final _pdf = PdfService();
   List<File> _files = [];
   bool _busy = false;
+  bool _searchable = false;
 
   @override
   void initState() {
@@ -56,7 +57,9 @@ class _HomeScreenState extends State<HomeScreen> {
     if (paths.isEmpty) return;
     setState(() => _busy = true);
     try {
-      await _pdf.imagesToPdf(paths);
+      // one page at a time keeps memory low
+      final ocr = _searchable ? [for (final p in paths) await mlKitPage(p)] : null;
+      await _pdf.imagesToPdf(paths, ocr: ocr);
       await _refresh();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -105,7 +108,13 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('PDF Master Pro')),
+        appBar: AppBar(title: const Text('PDF Master Pro'), actions: [
+          IconButton(
+            tooltip: 'Searchable PDF (Latin text layer): ${_searchable ? 'on' : 'off'}',
+            icon: Icon(_searchable ? Icons.manage_search : Icons.search_off),
+            onPressed: () => setState(() => _searchable = !_searchable),
+          ),
+        ]),
         body: _busy
             ? const Center(child: CircularProgressIndicator())
             : _files.isEmpty
