@@ -1,7 +1,9 @@
 import 'dart:io';
 import 'dart:ui';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
-import 'package:http/http.dart' as http;
+import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:printing/printing.dart';
 
 /// Quick, on-device OCR of page images (ML Kit). One page at a time for low RAM.
 Future<String> mlKitText(List<String> imagePaths, TextRecognitionScript script) async {
@@ -17,14 +19,45 @@ Future<String> mlKitText(List<String> imagePaths, TextRecognitionScript script) 
   }
 }
 
-/// Accurate OCR of a saved PDF by an Indra OCR server (see server/indra_server.py).
-Future<String> indraText(File pdf, String serverUrl) async {
-  final res = await http
-      .post(Uri.parse('${serverUrl.replaceAll(RegExp(r'/+$'), '')}/ocr'),
-          headers: {'Content-Type': 'application/pdf'}, body: await pdf.readAsBytes())
-      .timeout(const Duration(minutes: 10));
-  if (res.statusCode != 200) throw 'Indra server: ${res.statusCode} ${res.body}';
-  return res.body;
+const _indra = MethodChannel('com.pdfmasterpro/indra_ocr');
+Future<void>? _indraInit;
+
+/// Copies the bundled INT8 models out of assets (the native engine needs file paths) and starts it once.
+Future<void> _initIndra() => _indraInit ??= () async {
+      final dir = Directory('${(await getApplicationSupportDirectory()).path}/ocr_models')..createSync(recursive: true);
+      final paths = <String, String>{};
+      for (final n in ['det_int8.onnx', 'rec_world_int8.onnx', 'meta.json']) {
+        final f = File('${dir.path}/$n');
+        if (!f.existsSync() || f.lengthSync() == 0) {
+          final d = await rootBundle.load('assets/models/$n');
+          await f.writeAsBytes(d.buffer.asUint8List(d.offsetInBytes, d.lengthInBytes), flush: true);
+        }
+        paths[n] = f.path;
+      }
+      await _indra.invokeMethod('initialize',
+          {'detPath': paths['det_int8.onnx'], 'recPath': paths['rec_world_int8.onnx'], 'metaPath': paths['meta.json']});
+    }()
+      ..ignore();
+
+/// On-device Indra OCR of a saved PDF (Android). Pages are rasterized and read one at a time.
+Future<String> indraText(File pdf) async {
+  await _initIndra().onError((e, _) {
+    _indraInit = null; // allow a retry after a failed start
+    throw e!;
+  });
+  final tmp = await getTemporaryDirectory();
+  final out = <String>[];
+  var i = 0;
+  await for (final page in Printing.raster(await pdf.readAsBytes(), dpi: 200)) {
+    final img = File('${tmp.path}/ocr_page.png')..writeAsBytesSync(await page.toPng());
+    try {
+      final t = await _indra.invokeMethod<String>('extractText', {'imagePath': img.path});
+      out.add('--- Page ${++i} ---\n${t?.trim() ?? ''}');
+    } finally {
+      img.deleteSync();
+    }
+  }
+  return out.join('\n\n');
 }
 
 class OcrLine {

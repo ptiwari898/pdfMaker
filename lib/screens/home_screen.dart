@@ -1,10 +1,10 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_mlkit_document_scanner/google_mlkit_document_scanner.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:printing/printing.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import '../services/ocr_service.dart';
 import '../services/pdf_service.dart';
 
@@ -37,8 +37,12 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       final r = await scanner.scanDocument();
       await _build(r.images ?? []);
+    } on PlatformException catch (e) {
+      // The plugin throws (a NullPointerException on Android) when the user backs out; real errors keep their text in the log.
+      debugPrint('scan failed: $e');
+      _error('Scan cancelled or failed. Try again.');
     } catch (e) {
-      _error(e); // user backing out of the scanner also lands here
+      _error(e);
     } finally {
       scanner.close();
     }
@@ -79,25 +83,7 @@ class _HomeScreenState extends State<HomeScreen> {
         (script) => mlKitText(images, script),
       );
 
-  Future<void> _indra(File f) async {
-    final prefs = await SharedPreferences.getInstance();
-    final c = TextEditingController(text: prefs.getString('indraUrl') ?? 'http://192.168.1.10:8765');
-    if (!mounted) return;
-    final url = await showDialog<String>(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: const Text('Indra OCR server'),
-        content: TextField(controller: c, decoration: const InputDecoration(labelText: 'Server URL')),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(context, c.text.trim()), child: const Text('Run OCR')),
-        ],
-      ),
-    );
-    if (url == null || url.isEmpty) return;
-    await prefs.setString('indraUrl', url);
-    _showText('Indra OCR', (_) => indraText(f, url), scripts: false);
-  }
+  void _indra(File f) => _showText('Indra OCR', (_) => indraText(f), scripts: false);
 
   void _showText(String title, Future<String> Function(TextRecognitionScript) run, {bool scripts = true}) =>
       showModalBottomSheet(

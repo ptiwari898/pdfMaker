@@ -48,3 +48,9 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    // On-device Indra OCR (ported from ScanVault)
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.19.2")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+}
